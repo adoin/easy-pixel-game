@@ -14,7 +14,7 @@ python frames.py prompt 行走/4帧-向右-横版64 --reference hero.png --provi
 python frames.py verify
 ```
 
-给 ChatGPT 或 imagegen 绘制时传入对应的 `--provider chatgpt` 或 `--provider imagegen`，自动附加画质正负提示词。省略参数则输出通用提示词。
+给 ChatGPT 或 ImageGen 绘制时，`--provider chatgpt` 或 `--provider imagegen` 会附加[画质候选词](../../pixel-sprite-generation/references/image-quality.md)。实际提交前按主体、画风和用户要求筛选，保留正负分组。省略参数则输出通用提示词。
 
 需要长期给一个工作空间指定目录时，在根目录写入 `action-models.json`。例如以下声明。
 

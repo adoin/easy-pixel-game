@@ -2,7 +2,11 @@
 
 ## ChatGPT 与 imagegen 生图
 
-本项目使用 ChatGPT、ImageGen 或 image_gen 生成、参考重绘或编辑图片时，把 [画质正负提示词](.agents/skills/pixel-sprite-generation/references/image-quality.md) 原文附到最终提交的提示词，每次仅一份。有独立负面栏时分栏填写，单栏时保留正负标题。使用动作卡命令时传对应的 `--provider chatgpt` 或 `--provider imagegen`。像素画另强调原生网格、连续纯色块、有限色阶与清晰硬边，平滑只指干净的色块，禁止磨平像素轮廓。按原生尺寸检查暗部杂点、色斑与边缘。用户明确要求的画风和效果优先。
+确认当前用 ChatGPT 的生图功能或 ImageGen（含 `imagegen`、`image_gen`）生成、参考重绘或编辑图片时，提交前查看[画质正负提示词](.agents/skills/pixel-sprite-generation/references/image-quality.md)，按主体、画风和预期效果酌情选用。其他生图工具、单纯讨论提示词和本地拆帧均不触发本规则。
+
+用户明确要求的画风和效果优先。按需保留颗粒、抖色或粗糙质感，只有涉及皮肤时才考虑肤质词。像素画优先保持原生网格、连续纯色块、有限色阶和清晰硬边；出现 `smooth rendering` 与这些要求冲突时省略该词。按原生尺寸检查暗部杂点、色斑与边缘。
+
+实际提交时，每个选中的词只加入一次。有独立负面栏时分栏填写，单栏时用 `Positive prompt` 和 `Negative prompt` 区分所选内容。使用动作卡命令时可传对应的 `--provider chatgpt` 或 `--provider imagegen` 取得候选词，提交前按同样规则筛选。
 
 ## 动作与帧处理
 
