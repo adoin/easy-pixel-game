@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>动作校正</title>
+<style>
+:root{color-scheme:dark;--ink:#f6e7d2;--edge:#514238;--accent:#ffbd73}
+*{box-sizing:border-box}body{margin:0;background:#17161a;color:var(--ink);font:15px/1.6 "Microsoft YaHei",sans-serif}
+main{margin:auto;max-width:1080px;padding:clamp(14px,3vw,32px)}
+h1,h2,p{margin:0}h1{font-size:27px}h2{font-size:18px}small,p{color:#c3b6ab}
+header,.bar,label{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+header{justify-content:space-between;margin-bottom:18px}.panes{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px}
+.panel{padding:15px;border:1px solid var(--edge);border-radius:12px;background:#242126}
+canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair;image-rendering:pixelated;border-radius:6px}
+button,input,select{font:inherit;accent-color:var(--accent)}button,input[type=number],select{background:#332b29;color:var(--ink);border:1px solid #795b44;border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button[aria-pressed=true],button:hover,.major{background:#834327;border-color:var(--accent);color:white}
+label{margin-top:12px;justify-content:space-between}input[type=number]{width:102px}input[type=range]{width:145px}
+aside p{font-size:13px;margin:10px 0 18px}.teal{color:#8ce6db}.gold{color:#ffc376}
+#caption{margin:12px 0 0}#frames{display:flex;gap:6px;overflow:auto;padding:10px 0}#frames button{min-width:52px}
+#notice{color:#ebbd8e;margin-top:12px;font-size:13px}#which{color:var(--accent)}hr{border:0;border-top:1px solid var(--edge);margin:17px 0}
+@media(max-width:740px){.panes{grid-template-columns:1fr}header{gap:12px}main{padding:12px}}
+</style>
+<main>
+<header><div><small>动作模板 / 关节校正</small><h1 id="title"></h1></div><div class="bar"><button id="undo">撤销</button><button id="reset">还原此帧</button><button class="major" id="save">导出姿势 JSON</button></div></header>
+<section class="panes">
+<div class="panel">
+<canvas id="scene" width="850" height="640" aria-label="原图与关节，拖动圆点调整"></canvas>
+<p id="caption"><span class="teal">● 近侧</span>　<span class="gold">● 远侧</span>　○ 目标落点　<span id="which"></span></p>
+<div id="frames" aria-label="选择帧"></div>
+<div class="bar"><button id="prev">上一帧</button><button id="play">播放</button><button id="next">下一帧</button><output id="status"></output></div>
+</div>
+<aside class="panel">
+<h2>调整关节</h2><p>拖动手或踝，观察肘和膝的弯曲。拖动肘、膝切换弯曲方向。方向键微调选中点。</p>
+<label>当前关节<select id="joint"></select></label>
+<label>横坐标<input type="number" step=".1" id="x"></label>
+<label>纵坐标<input type="number" step=".1" id="y"></label>
+<label>时长（毫秒）<input id="ms" type="number" step="1" min="1"></label>
+<label>保持骨长<input id="solve" type="checkbox"></label>
+<label>原图透明度<input type="range" min="0" max="100" id="opacity" value="64"></label>
+<label>显示前一帧<input id="ghost" type="checkbox"></label>
+<hr><button id="exchange">交换两侧手臂</button> <button id="legs">交换腿</button>
+<p id="notice" role="status"></p>
+</aside>
+</section>
+</main>
+<script>
+const bundle=/*POSE_DATA*/;
+const $=id=>document.getElementById(id),doc=bundle.doc,original=JSON.stringify(doc.frames),list=doc.frames;
+const [w,h]=doc.canvas,cv=$('scene'),ctx=cv.getContext('2d'),scale=Math.min(740/w,554/h);
+const dx=(cv.width-w*scale)/2,dy=(cv.height-h*scale)/2;
+const cache=bundle.thumbs.map(s=>{let im=new Image;im.src=s;return im});
+const words={head:'头部',chest:'胸口',hips:'骨盆',shoulder:'肩',elbow:'肘',hand:'手',knee:'膝',ankle:'踝',toe:'脚尖'};
+const cn=k=>k.includes('_')?(k.startsWith('near_')?'近侧':'远侧')+words[k.split('_')[1]]:words[k];
+const clone=o=>JSON.parse(JSON.stringify(o)),keys=Object.keys(list[0].points);
+const stack=[];let frame=0,selected='near_hand',pointer=null,clock=null;
+$('title').textContent=doc.name;
+$('solve').checked=!!doc.bones&&!doc.freeJoints;
+for(let key of keys)$('joint').append(new Option(cn(key),key));
+const buttons=list.map((row,i)=>{let b=document.createElement('button');b.textContent=i+1;b.onclick=()=>{stop();go(i)};$('frames').append(b);return b});
+function jointSolution(src){
+ let p=clone(src),err=0;
+ if(!doc.bones||!$('solve').checked)return {p,err};
+ const vx=p.hips[0]-p.chest[0],vy=p.hips[1]-p.chest[1],factor=.033*doc.height/(Math.hypot(vx,vy)||1);
+ for(let side of ['near_','far_']){
+  const sign=side==='near_'?-1:1;
+  p[side+'hip']=[p.hips[0]+sign*vy*factor,p.hips[1]-sign*vx*factor];
+  for(let [kind,a,b,c] of [['arm','shoulder','elbow','hand'],['leg','hip','knee','ankle']]){
+   let [l1,l2]=doc.bones[kind],r=p[side+a],hint=p[side+b],goal=p[side+c];
+   let X=goal[0]-r[0],Y=goal[1]-r[1],raw=Math.hypot(X,Y),L=l1+l2;
+   let ux=raw<1e-8?0:X/raw,uy=raw<1e-8?1:Y/raw;
+   let d=Math.max(Math.abs(l1-l2)+.00501*L,Math.min(L*.996,raw));
+   let t=(d*d+l1*l1-l2*l2)/(2*d),q=Math.sqrt(Math.max(0,l1*l1-t*t));
+   if(ux*(hint[1]-r[1])-uy*(hint[0]-r[0])<0)q=-q;
+   p[side+b]=[r[0]+ux*t-uy*q,r[1]+uy*t+ux*q];
+   p[side+c]=[r[0]+ux*d,r[1]+uy*d];
+   if(c==='ankle'){let toe=p[side+'toe'];toe[0]+=ux*(d-raw);toe[1]+=uy*(d-raw)}
+   err=Math.max(err,Math.abs(raw-d))
+  }
+ }
+ return {p,err}
+}
+function point([x,y]){return [dx+x*scale,dy+y*scale]}
+function circle(pos,r,fill,line='#1a1823'){
+ ctx.beginPath();ctx.arc(...point(pos),r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=line;ctx.lineWidth=2;ctx.stroke()
+}
+function show(){
+ const row=list[frame],{p,err}=jointSolution(row.points);
+ ctx.imageSmoothingEnabled=false;ctx.fillStyle='#171820';ctx.fillRect(0,0,cv.width,cv.height);
+ ctx.fillStyle='#302e39';ctx.fillRect(dx,dy,w*scale,h*scale);
+ if($('ghost').checked&&frame>0){ctx.globalAlpha=.18;ctx.drawImage(cache[frame-1],dx,dy,w*scale,h*scale)}
+ ctx.globalAlpha=Number($('opacity').value)/100;ctx.drawImage(cache[frame],dx,dy,w*scale,h*scale);ctx.globalAlpha=1;
+ const hue=key=>key.startsWith('near_')?'#84e4de':key.startsWith('far_')?'#ffc277':'#f9e8d2';
+ circle(p.head,doc.radius*scale,'#fff1c413','#fff1c48c');
+ for(let [a,b] of bundle.links){
+  if(a==='hips'&&p[b.split('_')[0]+'_hip'])a=b.split('_')[0]+'_hip';
+  ctx.strokeStyle=hue(b);ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(...point(p[a]));ctx.lineTo(...point(p[b]));ctx.stroke()
+ }
+ for(let k of keys){
+  circle(p[k],k===selected?9:6,hue(k));
+  const target=row.points[k];
+  if(Math.hypot(p[k][0]-target[0],p[k][1]-target[1])*scale>6)circle(target,6,'#1a162959',hue(k))
+ }
+ circle(row.points[selected],11,'#ffffff14','#fff');
+ $('which').textContent=cn(selected);
+ $('status').textContent=(frame+1)+' / '+list.length+'　'+row.ms+' ms';
+ $('joint').value=selected;
+ for(let i=0;i<2;i++){let field=$(i?'y':'x');if(document.activeElement!==field)field.value=Number(row.points[selected][i].toFixed(1))}
+ if(document.activeElement!==$('ms'))$('ms').value=row.ms;
+ const sourceNotes=row.sourceNotes||[];
+ $('notice').textContent=(err>1?'目标超出骨长，最大差距 '+err.toFixed(1)+' px。 ':'')+(sourceNotes.length?'原始图像提示　'+sourceNotes.join(' '):'');
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(frame===i)));
+}
+function remember(){if(stack.length>79)stack.shift();stack.push([frame,clone(list[frame])])}
+function go(i){frame=(i+list.length)%list.length;show()}
+function stop(){clearTimeout(clock);clock=null;$('play').textContent='播放'}
+function start(){clock=setTimeout(()=>{if(frame===list.length-1&&!doc.loop){stop();return}go(frame+1);start()},list[frame].ms);$('play').textContent='暂停'}
+function coordinate(e){let r=cv.getBoundingClientRect();return [((e.clientX-r.left)*cv.width/r.width-dx)/scale,((e.clientY-r.top)*cv.height/r.height-dy)/scale]}
+cv.onpointerdown=e=>{
+ stop();let [x,y]=coordinate(e),positions=list[frame].points,solved=jointSolution(positions).p;
+ let ranked=keys.map(k=>[k,Math.min(...[positions,solved].map(set=>Math.hypot(set[k][0]-x,set[k][1]-y)))]);
+ ranked.sort((a,b)=>a[1]-b[1]);if(ranked[0][1]*scale>27)return;
+ remember();selected=ranked[0][0];pointer=e.pointerId;cv.setPointerCapture(pointer);show();
+};
+cv.onpointermove=e=>{if(pointer!==e.pointerId)return;list[frame].points[selected]=coordinate(e).map(n=>Math.round(n*10)/10);show()};
+cv.onlostpointercapture=()=>pointer=null;
+$('prev').onclick=()=>{stop();go(frame-1)};$('next').onclick=()=>{stop();go(frame+1)};
+$('play').onclick=()=>{if(clock!==null)stop();else{if(frame===list.length-1)go(0);start()}};
+$('reset').onclick=()=>{stop();remember();list[frame]=JSON.parse(original)[frame];show()};
+$('undo').onclick=()=>{stop();let s=stack.pop();if(s){list[s[0]]=s[1];go(s[0])}};
+$('joint').onchange=e=>{selected=e.target.value;show()};
+$('ms').onchange=e=>{remember();list[frame].ms=Math.max(1,Math.round(e.target.valueAsNumber||120));show()};
+for(let id of ['opacity','ghost','solve'])$(id).oninput=show;
+for(let id of ['x','y'])$(id).onchange=e=>{stop();remember();if(Number.isFinite(e.target.valueAsNumber))list[frame].points[selected][id==='x'?0:1]=e.target.valueAsNumber;show()};
+function swap(parts){stop();remember();let p=list[frame].points;for(let part of parts){let a='near_'+part,b='far_'+part;[p[a],p[b]]=[p[b],p[a]]}show()}
+$('exchange').onclick=()=>swap(['shoulder','elbow','hand']);$('legs').onclick=()=>swap(['knee','ankle','toe']);
+document.onkeydown=e=>{if(e.target.closest('input,select,button'))return;let delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(delta){e.preventDefault();stop();remember();list[frame].points[selected]=list[frame].points[selected].map((v,i)=>v+delta[i]*(e.shiftKey ? .1 : 1));show()}};
+$('save').onclick=()=>{stop();const out=clone(doc);out.freeJoints=!$('solve').checked;out.frames.forEach(row=>{delete row.solved;delete row.targetError});let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));a.download='poses-edited.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)};
+Promise.all(cache.map(im=>im.decode())).then(show);
+</script>
+</html>

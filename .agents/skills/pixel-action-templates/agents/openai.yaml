@@ -1,0 +1,7 @@
+interface:
+  display_name: "本地模板帧图工具"
+  short_description: "用本地姿势卡与 IK 计算指定帧数，绘制动作并从现有序列反推模板"
+  default_prompt: "使用本地模板构建，用 $pixel-action-templates 为选定角色制作动作帧图。"
+
+policy:
+  allow_implicit_invocation: false
